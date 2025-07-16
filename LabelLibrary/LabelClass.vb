@@ -10,14 +10,14 @@ Imports System.Net.NetworkInformation
 Imports System.IO.Compression
 
 Public Class LabelProject
-    Shared ItemCount As Integer = 0
-    Const mm As Single = 3.937
-    Const DefaultFontSize As Integer = 10
-    Const DefaultMargin As Integer = 39
-    Const DashLineWidth As Single = 1
-    Const DefaultLineWidth As Single = 1
-    Const DefaultBarcodeHeight As Integer = 100
-    Const DefaultBarcodeWidth As Integer = 100
+    Private Shared ItemCount As Integer = 0
+    Private Const mm As Single = 3.937
+    Private Const DefaultFontSize As Integer = 10
+    Private Const DefaultMargin As Integer = 39
+    Private Const DashLineWidth As Single = 1
+    Private Const DefaultLineWidth As Single = 1
+    Private Const DefaultBarcodeHeight As Integer = 100
+    Private Const DefaultBarcodeWidth As Integer = 100
 
     Public Class Label
         Implements IEnumerable, IEnumerator
@@ -628,6 +628,9 @@ Public Class LabelProject
                             .WriteAttributeString("Size", Itm.MyFont.Size)
                             .WriteAttributeString("Bold", Itm.MyFont.Bold)
                             .WriteAttributeString("Italic", Itm.MyFont.Italic)
+                            .WriteAttributeString("ForeColor", ColorConv.ConvertToString(Itm.ForeColor))
+                            .WriteAttributeString("BackColor", ColorConv.ConvertToString(Itm.BackColor))
+                            .WriteAttributeString("Underline", Itm.Underline.ToString())
                             .WriteEndElement() 'Font
 
                             '********** resim kaydet
@@ -749,6 +752,9 @@ Public Class LabelProject
                                     Case "Font"
                                         If Not IsNothing(LblItm) Then
                                             LblItm.MyFont = ReadFontXml(XR)
+                                            LblItm.ForeColor = ReadColorXml(XR, "ForeColor")
+                                            LblItm.BackColor = ReadColorXml(XR, "BackColor")
+                                            LblItm.Underline = ReadBooleanXml(XR, "Underline")
                                         End If
 
                                     Case "Resim"
@@ -972,6 +978,37 @@ Public Class LabelProject
             End If
 
             Return Itm
+        End Function
+
+        Private Function ReadColorXml(FontXml As XmlReader, attributeName As String) As Color
+            Dim ColorConv As New ColorConverter
+            Dim colorString As String = ""
+
+            If FontXml.HasAttributes Then
+                FontXml.MoveToAttribute(attributeName)
+                If Not String.IsNullOrEmpty(FontXml.Value) Then
+                    colorString = FontXml.Value
+                End If
+            End If
+
+            If String.IsNullOrEmpty(colorString) Then
+                Return Color.Black ' Varsayılan renk
+            Else
+                Return CType(ColorConv.ConvertFromString(colorString), Color)
+            End If
+        End Function
+
+        Private Function ReadBooleanXml(FontXml As XmlReader, attributeName As String) As Boolean
+            Dim boolValue As Boolean = False
+
+            If FontXml.HasAttributes Then
+                FontXml.MoveToAttribute(attributeName)
+                If Not String.IsNullOrEmpty(FontXml.Value) Then
+                    boolValue = CBool(FontXml.Value)
+                End If
+            End If
+
+            Return boolValue
         End Function
 
         Private Function ReadPaperInfo(Xr As XmlReader)
@@ -1292,6 +1329,13 @@ Public Class LabelProject
         <CategoryAttribute("Text"), Description("Yazı hizalama şekli")>
         Public Property TextAlign As ContentAlignment = ContentAlignment.TopLeft
 
+        <CategoryAttribute("Text"), Description("Yazı rengi")>
+        Public Property ForeColor As Color = Color.Black
+        <CategoryAttribute("Text"), Description("Arka plan rengi")>
+        Public Property BackColor As Color = Color.White
+        <CategoryAttribute("Text"), Description("Altı çizili")>
+        Public Property Underline As Boolean = False
+
         <CategoryAttribute("Çizgi"), Description("Nesne çizgi rengi")>
         Public Property LineColor As Color = Color.Black
         <CategoryAttribute("Çizgi"), Description("Nesne çizgi kalınlığı")> Public Property LineWidth As Single = DefaultLineWidth
@@ -1361,7 +1405,7 @@ Public Class LabelProject
             Dim prFont As Font = MyFont
             Dim Sf As New StringFormat
 
-            'X hesapla
+            ' X hesapla
             Select Case TextAlign
                 Case ContentAlignment.BottomLeft, ContentAlignment.MiddleLeft, ContentAlignment.TopLeft
                     Sf.Alignment = StringAlignment.Near
@@ -1371,7 +1415,7 @@ Public Class LabelProject
                     Sf.Alignment = StringAlignment.Center
             End Select
 
-            'Y Hesapla
+            ' Y Hesapla
             Select Case TextAlign
                 Case ContentAlignment.BottomCenter, ContentAlignment.BottomLeft, ContentAlignment.BottomRight
                     Sf.LineAlignment = StringAlignment.Far
@@ -1385,17 +1429,20 @@ Public Class LabelProject
 
             Dim Layout As New RectangleF(x1 * mm + X0, y1 * mm + Y0, Width * mm, Height * mm)
 
-            Grf.DrawString(Text, prFont, Brushes.Black, Layout, New StringFormat(Sf))
+            ' Arka plan rengini çiz
+            If BackColor <> Color.Transparent Then
+                Dim BackBrush As New SolidBrush(BackColor)
+                Grf.FillRectangle(BackBrush, Layout)
+            End If
 
-            'StringFormatFlags.DirectionRightToLeft = 1
-            'StringFormatFlags.DirectionVertical = 2
-            'StringFormatFlags.FitBlackBox = 4
-            'StringFormatFlags.DisplayFormatControl = 32
-            'StringFormatFlags.NoFontFallback = 1024
-            'StringFormatFlags.MeasureTrailingSpaces = 2048
-            'StringFormatFlags.NoWrap = 4096
-            'StringFormatFlags.LineLimit = 8192
-            'StringFormatFlags.NoClip = 16384
+            Dim FStyle As FontStyle = 0
+            If Underline Then FStyle = FStyle Or FontStyle.Underline
+
+            Dim NewFont As New Font(MyFont.FontFamily, MyFont.Size, MyFont.Style Or FStyle)
+
+            ' Metni çiz
+            Dim ForeBrush As New SolidBrush(ForeColor)
+            Grf.DrawString(Text, NewFont, ForeBrush, Layout, New StringFormat(Sf))
         End Sub
 
         Private Sub DrawBarcode(X0 As Single, Y0 As Single)

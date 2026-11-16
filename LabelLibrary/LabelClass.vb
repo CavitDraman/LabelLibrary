@@ -3,31 +3,41 @@ Imports System.Drawing.Printing
 Imports System.Data
 Imports System.ComponentModel
 Imports System.IO
-Imports System.Runtime.Serialization.Formatters.Binary
 Imports System.Drawing
 Imports System.Windows.Forms
-Imports System.Net.NetworkInformation
-Imports System.IO.Compression
 
-Public Class LabelProject
+Partial Public Class LabelProject
     Private Shared ItemCount As Integer = 0
-    Private Const mm As Single = 3.937
-    Private Const DefaultFontSize As Integer = 10
-    Private Const DefaultMargin As Integer = 39
-    Private Const DashLineWidth As Single = 1
-    Private Const DefaultLineWidth As Single = 1
-    Private Const DefaultBarcodeHeight As Integer = 100
-    Private Const DefaultBarcodeWidth As Integer = 100
 
-    Public Class Label
-        Implements IEnumerable, IEnumerator
+    ''' <summary>1 mm = 3.937 printer units (1/100 inch). Tüm mm-printer unit dönüşümlerinde kullanılır.</summary>
+    Friend Const mm As Single = 3.937
+    Friend Const DefaultFontSize As Integer = 10
+    Friend Const DefaultMargin As Integer = 39
+    Friend Const DefaultLineWidth As Single = 1
+
+    Partial Public Class Label
+        Implements IEnumerable, IEnumerator, IDisposable
+
+        ' Yalnızca kendi oluşturduğumuz nesneler Dispose edilir; dışarıdan verilen PrintDoc/PBox çağırana aittir.
+        Private mOwnsPrintDoc As Boolean = True
+        Private mOwnsPBox As Boolean = True
+
+        Public Sub Dispose() Implements IDisposable.Dispose
+            PrintDlg?.Dispose()
+            PrintPreviewDlg?.Dispose()
+            mPageSetupDialog?.Dispose()
+            If mOwnsPrintDoc Then mPrintDoc?.Dispose()
+            If mOwnsPBox Then mPBox?.Dispose()
+            For Each Itm As LabelItem In List.Values
+                Itm.GeciciResimleriBirak()
+            Next
+        End Sub
 
         ' Label sınıfı, etiket yazdırma işlemleri için temel işlevselliği sağlar.
         ' Bu sınıf, etiket öğelerini yönetir ve yazdırma işlemlerini gerçekleştirir.
 
         ' Etiket öğelerini tutan bir sözlük.
-        Private List As New System.Collections.Specialized.OrderedDictionary 'önceki versiyon
-        'Private List As New Dictionary(Of String, LabelItem)
+        Private List As New System.Collections.Specialized.OrderedDictionary
 
         ' Yazdırma işlemi sırasında kullanılan pozisyon.
         Private Position As Integer = -1
@@ -51,6 +61,48 @@ Public Class LabelProject
         ' Log dosyasının konumu. Varsayılan olarak uygulama ile aynı klasörde.
         Private _logFilePath As String = IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "ErrorLog.txt")
 
+        ' ---- İnteraktif tasarım desteği (Faz A) — additive, mevcut public API'yi değiştirmez ----
+        Private WithEvents mPBox As New PictureBox
+        Private mZoomFactor As Single = 1
+
+        Private mIsClick As Boolean = False
+        Private mMove As Boolean = False
+        Private nodeSelected As LabelItem.PosSizableRect = LabelItem.PosSizableRect.None
+
+        Private MarginRect As New Rectangle
+        Private mSelItems() As LabelItem
+        Private mMousePositionObject As Object
+
+        ' Mouse ile yeni öğe yerleştirme (sürükleyerek oluşturma)
+        Private mPlacementType As LabelItem.ItemType?
+        Private mPlacementVertical As Boolean = False
+        Private mPlacementDragging As Boolean = False
+        Private mPlacementStart As PointF
+        Private mPlacementRect As RectangleF
+
+        ' Marquee (dikdörtgen sürükleyerek) çoklu seçim
+        Private mMarqueeActive As Boolean = False
+        Private mMarqueeStart As PointF
+        Private mMarqueeRect As RectangleF
+
+        ' Sürükleme başlangıcında alınan konum anlık görüntüsü. Taşıma/boyutlandırma her adımda bu
+        ' başlangıç değerlerinden hesaplanır (adım adım yuvarlama birikmez); Undo da bunu kullanır.
+        Private mDragItems As LabelItem() = Nothing
+        Private mDragBeforeRects As RectangleF() = Nothing
+        Private mDragStart As PointF
+
+        ' Undo/Redo komut yığınları
+        Private UndoStack As New Stack(Of IUndoableCommand)
+        Private RedoStack As New Stack(Of IUndoableCommand)
+
+        ' Izgara / Yasla (yalnızca tasarım ekranı — DrawGrid(e) print-time çoklu-etiket ızgarasından ayrı)
+        Private mShowDesignGrid As Boolean = False
+        Private mSnapToGrid As Boolean = False
+        Private mGridSizeMM As Single = 2
+
+        ' Grup sayaçları
+        Private mNextGroupId As Integer = 1
+
         ' Kullanıcıya JSON veya XML formatında okuma/yazma seçeneği sunmak için bir özellik.
         Public Enum FileFormat
             XML
@@ -61,10 +113,24 @@ Public Class LabelProject
 #Region "Properties"
 
         Public Property Açıklama As String
+        ''' <summary>Kullanıcının verdiği tasarım sürümü (ör. "1.2"). Şablon biçim sürümünden (SablonSurumu) bağımsızdır.</summary>
+        Public Property TasarimSurumu As String = ""
+        ''' <summary>Veri kaynağının mantıksal adı. Bağlantıyı çağıran çözer; kütüphane bu adla bağlantı açmaz.</summary>
         Public Property DSNName As String
+        ''' <summary>VeriYukle ile çalıştırılan sorgu.</summary>
         Public Property SQLString As String
 
-        'Public Property PageSetupDlg As New PageSetupDialog With {.Document = mPrintDoc, .EnableMetric = True}
+        ''' <summary>PropertyGrid'de DataField listesine eklenecek alan adları (veri tablosu henüz yokken).</summary>
+        Public Property AlanListesi As New List(Of String)
+
+        ''' <summary>Son okunan/yazılan şablon dosyasının klasörü: göreli resim yolları buna göre çözülür.</summary>
+        Public Property SablonKlasoru As String = ""
+
+        ''' <summary>{SAYAC} değişkeninin ilk etiketteki değeri. n. etikette: SayacBaslangic + (n-1) * SayacArtis.</summary>
+        Public Property SayacBaslangic As Long = 1
+        ''' <summary>{SAYAC} değişkeninin etiket başına artışı.</summary>
+        Public Property SayacArtis As Long = 1
+
         Public Property PrintDlg As New PrintDialog With {.Document = mPrintDoc}
         Public Property PrintPreviewDlg As New PrintPreviewDialog With {.Document = mPrintDoc}
         Public Property MyDataTable As New DataTable
@@ -72,10 +138,31 @@ Public Class LabelProject
         Public Property CokluEtiket As Boolean = False
         Public Property EtiketSatırSayısı As Integer = 1
         Public Property EtiketSutunSayısı As Integer = 1
+        ''' <summary>Çoklu etikette sütunlar arası boşluk (mm). 0 = bitişik (önceki davranış).</summary>
+        Public Property EtiketYatayBosluk As Single = 0
+        ''' <summary>Çoklu etikette satırlar arası boşluk (mm). 0 = bitişik (önceki davranış).</summary>
+        Public Property EtiketDikeyBosluk As Single = 0
+        ''' <summary>Toplu baskıda ilk sayfada kaçıncı hücreden başlanacağı (1 = ilk hücre).
+        ''' Yarım kullanılmış tabakalar içindir; dosyaya kaydedilmez.</summary>
+        Public Property BaslangicPozisyonu As Integer = 1
+        ''' <summary>Toplu baskıda her veri satırından kaç etiket basılacağını veren kolonun adı (boş = birer adet).</summary>
+        Public Property AdetAlani As String = ""
+        ''' <summary>True iken PrintPage'de seçili öğe etrafına kırmızı seçim çerçevesi çizilir (PrintPreviewControl tasarım modu için).</summary>
+        Public Property DesignMode As Boolean = False
 
         Public Property SelectedItem As LabelItem
             Set(value As LabelItem)
                 mSelectedItm = value
+                If Not IsNothing(value) Then
+                    value.Selected = True
+                    ' Shift basılı değilse tasarım ekranındaki diğer seçimler de temizlenir
+                    ' (interaktif tasarım için additive davranış — eski tüketiciler .Selected'ı hiç okumadığından etkilenmez).
+                    If Not Shift Then
+                        For Each R As LabelItem In List.Values
+                            If R IsNot value Then R.Selected = False
+                        Next
+                    End If
+                End If
             End Set
             Get
                 Return mSelectedItm
@@ -87,7 +174,18 @@ Public Class LabelProject
                 Return mPrintDoc
             End Get
             Set(value As Printing.PrintDocument)
+                If value Is Nothing Then Throw New ArgumentNullException(NameOf(value))
+                Dim WasDefault As Boolean = TypeOf _printDocument Is PrintDocumentWrapper
+                If value IsNot mPrintDoc Then
+                    If mOwnsPrintDoc Then mPrintDoc.Dispose()
+                    mOwnsPrintDoc = False
+                End If
                 mPrintDoc = value
+                ' Diyaloglar ve sarmalayıcı eski belgede kalmasın
+                PrintDlg.Document = value
+                PrintPreviewDlg.Document = value
+                mPageSetupDialog.Document = value
+                If WasDefault Then _printDocument = New PrintDocumentWrapper(value)
             End Set
         End Property
 
@@ -114,8 +212,6 @@ Public Class LabelProject
             Get
                 If List.Count > 0 Then
                     If Position >= 0 AndAlso Position < List.Count Then
-                        'Dim keyAtPosition As String = List.Keys.ElementAt(Position)
-                        'Return List(keyAtPosition)
                         Return CType(List(Position), LabelItem)
                     Else
                         Return Nothing
@@ -131,27 +227,192 @@ Public Class LabelProject
 
         Public Event ErrorEvent(Hata As String)
         Public Property DrawMargins As Boolean = False
+
+        ' ---- İnteraktif tasarım desteği (Faz A) ----
+
+        ''' <summary>Sayfa ayarları — mPrintDoc.DefaultPageSettings için kısayol; set edilince PBox yeniden boyutlanır.</summary>
+        Public Property PageSettings As Printing.PageSettings
+            Get
+                Return mPrintDoc.DefaultPageSettings
+            End Get
+            Set(value As Printing.PageSettings)
+                mPrintDoc.DefaultPageSettings = value
+                ResizePBoxToPage()
+            End Set
+        End Property
+
+        ''' <summary>Tasarım ekranı (interaktif mouse düzenleme) için kanvas. Set edilince mouse olayları bağlanır.</summary>
+        Public Property PBox As PictureBox
+            Get
+                Return mPBox
+            End Get
+            Set(value As PictureBox)
+                If mPBox IsNot Nothing Then
+                    RemoveHandler mPBox.MouseDown, AddressOf DesignerMouseDown
+                    RemoveHandler mPBox.MouseUp, AddressOf DesignerMouseUp
+                    RemoveHandler mPBox.MouseMove, AddressOf DesignerMouseMove
+                    RemoveHandler mPBox.MouseDoubleClick, AddressOf DesignerDoubleClick
+                    If mOwnsPBox AndAlso value IsNot mPBox Then mPBox.Dispose()
+                End If
+                If value IsNot mPBox Then mOwnsPBox = False
+                mPBox = value
+                AddHandler PBox.MouseDown, AddressOf DesignerMouseDown
+                AddHandler PBox.MouseUp, AddressOf DesignerMouseUp
+                AddHandler PBox.MouseMove, AddressOf DesignerMouseMove
+                ' Not: Control.DoubleClick olayı düz EventArgs taşır (tıklama konumu yok).
+                ' MouseDoubleClick, gerçek MouseEventArgs (X/Y) sağlayan doğru olay.
+                AddHandler PBox.MouseDoubleClick, AddressOf DesignerDoubleClick
+                ResizePBoxToPage()
+            End Set
+        End Property
+
+        Public WriteOnly Property MousePositionObject As Object
+            Set(value As Object)
+                mMousePositionObject = value
+            End Set
+        End Property
+
+        Public Property Shift As Boolean
+
+        ''' <summary>Çoklu seçim — tek öğelik mevcut SelectedItem'ın yanında, additive. Set edilince SelectedItem de güncellenir.</summary>
+        Public Property SelectedItems As LabelItem()
+            Get
+                Dim selCount As Integer = 0
+                For Each Itm As LabelItem In List.Values
+                    If Itm.Selected Then selCount += 1
+                Next
+
+                ReDim mSelItems(selCount - 1)
+
+                Dim Count As Integer = 0
+                For Each Itm As LabelItem In List.Values
+                    If Itm.Selected Then
+                        mSelItems(Count) = Itm
+                        Count += 1
+                    End If
+                Next
+
+                Return mSelItems
+            End Get
+            Set(value As LabelItem())
+                If value.Length > 0 Then mSelectedItm = value(0)
+            End Set
+        End Property
+
+        ''' <summary>Kanvas büyütme/küçültme. Öğe koordinatları her zaman gerçek (1x) birimde kalır;
+        ''' yalnızca ekran çizimi ve mouse->mantık dönüşümü ölçeklenir.</summary>
+        Public Property ZoomFactor As Single
+            Get
+                Return mZoomFactor
+            End Get
+            Set(value As Single)
+                mZoomFactor = Math.Max(0.25F, Math.Min(value, 4.0F))
+                ResizePBoxToPage()
+                If Not IsNothing(mPBox) Then mPBox.Invalidate()
+            End Set
+        End Property
+
+        ''' <summary>Tasarım ekranında ızgara çizgilerini göster (baskıdaki çoklu-etiket ızgarasından ayrı).</summary>
+        Public Property ShowDesignGrid As Boolean
+            Get
+                Return mShowDesignGrid
+            End Get
+            Set(value As Boolean)
+                mShowDesignGrid = value
+                If Not IsNothing(mPBox) Then mPBox.Invalidate()
+            End Set
+        End Property
+
+        ''' <summary>Taşıma/boyutlandırma sırasında en yakın ızgara adımına yasla.</summary>
+        Public Property SnapToGrid As Boolean
+            Get
+                Return mSnapToGrid
+            End Get
+            Set(value As Boolean)
+                mSnapToGrid = value
+            End Set
+        End Property
+
+        ''' <summary>Izgara adımı (mm).</summary>
+        Public Property GridSizeMM As Single
+            Get
+                Return mGridSizeMM
+            End Get
+            Set(value As Single)
+                If value > 0 Then mGridSizeMM = value
+                If Not IsNothing(mPBox) Then mPBox.Invalidate()
+            End Set
+        End Property
+
+        Public ReadOnly Property CanUndo As Boolean
+            Get
+                Return UndoStack.Count > 0
+            End Get
+        End Property
+
+        Public ReadOnly Property CanRedo As Boolean
+            Get
+                Return RedoStack.Count > 0
+            End Get
+        End Property
+
+        Public Event SelectedItemChanged(Item As LabelItem)
+        Public Event ItemAdded(Item As LabelItem)
+        Public Event RequestInlineEdit(Item As LabelItem, ScreenRect As Rectangle)
+        Public Event MouseClickPoint(ClickPoint As Point)
+
 #End Region
 
         Public Sub New()
-            'List = New System.Collections.Specialized.OrderedDictionary
-            'PageSetupDlg.Document = PrintDoc
-            'PageSetupDlg.EnableMetric = True
-            'PrintDlg.Document = PrintDoc
         End Sub
+
+        ''' <summary>DataField için seçilebilir alan adları: veri tablosunun kolonları + AlanListesi.</summary>
+        Public Function AlanAdlari() As List(Of String)
+            Dim Adlar As New List(Of String) From {""}
+            If MyDataTable IsNot Nothing Then
+                For Each C As DataColumn In MyDataTable.Columns
+                    Adlar.Add(C.ColumnName)
+                Next
+            End If
+            If AlanListesi IsNot Nothing Then
+                For Each A As String In AlanListesi
+                    If Not Adlar.Contains(A) Then Adlar.Add(A)
+                Next
+            End If
+            Return Adlar
+        End Function
 
         Public Sub Add(ByVal Value As LabelItem)
             Try
+                EnsureUniqueName(Value)
                 List.Add(Value.Name, Value)
-                'List.Add(Value.ItemNumber, Value)
+                Value.Owner = Me
+
+                ' Sıra (z-order) hiç atanmamışsa (yeni oluşturulan öğe, ya da eski/Sıra'sız XML)
+                ' öğeyi en üste (en son eklenen = en önde) yerleştir. XML'den zaten bir Sıra
+                ' değeri okunmuşsa (0'dan farklı) dokunulmaz.
+                If Value.Sıra = 0 Then Value.Sıra = List.Count
             Catch ex As Exception
                 RaiseEvent ErrorEvent(ex.Message)
             End Try
         End Sub
 
+        ''' <summary>Aynı adda öğe varsa (ör. Shared sayaç başka bir Label tarafından sıfırlandıysa)
+        ''' öğenin sessizce düşmemesi için ada sonek ekler.</summary>
+        Private Sub EnsureUniqueName(item As LabelItem)
+            If Not List.Contains(item.Name) Then Exit Sub
+            Dim n As Integer = 2
+            While List.Contains(item.Name & "_" & n.ToString)
+                n += 1
+            End While
+            item.Name = item.Name & "_" & n.ToString
+        End Sub
+
         Private Sub AddItemToList(item As LabelItem)
             Try
+                EnsureUniqueName(item)
                 List.Add(item.Name, item)
+                item.Owner = Me
             Catch ex As Exception
                 HandleError("Error adding item to list.", ex)
             End Try
@@ -199,6 +460,52 @@ Public Class LabelProject
             With NewItm
                 .LineWidth = LineW
                 .LineColor = Renk
+                .x1 = x
+                .y1 = y
+                .Width = W
+                .Height = H
+            End With
+
+            AddItemToList(NewItm)
+        End Sub
+
+        ''' <summary>Köşeleri yuvarlatılmış ve/veya dolgulu kutu. Yaricap mm; Dolgu verilmezse dolgusuz.</summary>
+        Public Sub AddRoundedBox(x As Single, y As Single,
+                                 W As Single, H As Single,
+                                 Renk As Color,
+                                 Yaricap As Single,
+                                 Optional LineW As Single = DefaultLineWidth,
+                                 Optional Dolgu As Color? = Nothing,
+                                 Optional ItemName As String = vbNullString)
+
+            Dim NewItm As New LabelItem(LabelItem.ItemType.Box, ItemName)
+            With NewItm
+                .LineWidth = LineW
+                .LineColor = Renk
+                .CornerRadius = Yaricap
+                If Dolgu.HasValue Then .FillColor = Dolgu.Value
+                .x1 = x
+                .y1 = y
+                .Width = W
+                .Height = H
+            End With
+
+            AddItemToList(NewItm)
+        End Sub
+
+        ''' <summary>Elips (W = H ise daire). Dolgu verilmezse dolgusuz.</summary>
+        Public Sub AddEllipse(x As Single, y As Single,
+                              W As Single, H As Single,
+                              Renk As Color,
+                              Optional LineW As Single = DefaultLineWidth,
+                              Optional Dolgu As Color? = Nothing,
+                              Optional ItemName As String = vbNullString)
+
+            Dim NewItm As New LabelItem(LabelItem.ItemType.Ellipse, ItemName)
+            With NewItm
+                .LineWidth = LineW
+                .LineColor = Renk
+                If Dolgu.HasValue Then .FillColor = Dolgu.Value
                 .x1 = x
                 .y1 = y
                 .Width = W
@@ -260,6 +567,7 @@ Public Class LabelProject
                 .x1 = x
                 .y1 = y
                 .BarcodeType = Barcodetype
+                .Width = W
                 .Height = H
             End With
 
@@ -267,25 +575,18 @@ Public Class LabelProject
         End Sub
 
         Public Sub Remove(ByVal Key As String)
-            For Each Itm As LabelItem In List.Values
-                If Itm.Name = Key Then
-                    Try
-                        List.Remove(Itm.ItemNumber)
-                    Catch ex As Exception
-                        MsgBox(ex.Message, MsgBoxStyle.Critical, "Silme Hatası")
-                    End Try
-                    Exit For
+            Try
+                If List.Contains(Key) Then
+                    List.Remove(Key)
                 End If
-            Next
-
-            'List.Remove(Key)
+            Catch ex As Exception
+                HandleError("Silme Hatası: " & ex.Message, ex)
+            End Try
         End Sub
 
         Public Sub Remove(ByVal Index As Integer)
             ' Dictionary'de RemoveAt metodu olmadığından, Index'e karşılık gelen anahtarı bulup Remove metodunu kullanıyoruz.
             If Index >= 0 AndAlso Index < List.Count Then
-                'Dim keyToRemove = List.Keys.ElementAt(Index)
-                'List.Remove(keyToRemove)
                 List.RemoveAt(Index)
             Else
                 Throw New ArgumentOutOfRangeException("Index", "Index is out of range.")
@@ -293,8 +594,18 @@ Public Class LabelProject
         End Sub
 
         Public Sub Clear()
+            For Each Itm As LabelItem In List.Values
+                Itm.GeciciResimleriBirak()
+            Next
             List.Clear()
+            mDikeyKilavuzlar.Clear()
+            mYatayKilavuzlar.Clear()
             ItemCount = 0
+            mSelectedItm = Nothing
+            UndoStack.Clear()
+            RedoStack.Clear()
+            mNextGroupId = 1
+            TasarimSurumu = ""
         End Sub
 
         Public Function MoveNext() As Boolean Implements System.Collections.IEnumerator.MoveNext
@@ -312,895 +623,9 @@ Public Class LabelProject
         End Sub
 
         Public Function GetEnumerator() As System.Collections.IEnumerator Implements System.Collections.IEnumerable.GetEnumerator
-            Position = -1
-            Return CType(Me, IEnumerator)
+            ' Anlık kopya üzerinden bağımsız enumerator: iç içe For Each ve döngü içinde Add/Remove güvenli.
+            Return New ArrayList(List.Values).GetEnumerator()
         End Function
-
-        Public Interface IPrintDocument
-            Sub Print()
-            Function GetDefaultPageSettings() As PageSettings
-        End Interface
-
-        Public Class PrintDocumentWrapper
-            Implements IPrintDocument
-
-            Private ReadOnly _printDocument As PrintDocument
-
-            Public Sub New(printDocument As PrintDocument)
-                _printDocument = printDocument
-            End Sub
-
-            Public Sub Print() Implements IPrintDocument.Print
-                _printDocument.Print()
-            End Sub
-
-            Public Function GetDefaultPageSettings() As PageSettings Implements IPrintDocument.GetDefaultPageSettings
-                Return _printDocument.DefaultPageSettings
-            End Function
-        End Class
-
-        Public Sub SetPrintDocument(printDocument As IPrintDocument)
-            _printDocument = printDocument
-        End Sub
-
-        Public Sub PrintAll()
-            If PrintDlg.ShowDialog = DialogResult.OK Then
-                PrintAllPage = True
-                PrintPageNum = 0
-                PrintLabelNum = 0
-
-                _printDocument.Print()
-
-                PrintAllPage = False
-                PrintPageNum = 0
-            End If
-        End Sub
-
-        Public Sub PrintPreview()
-            PrintPreviewDlg.ShowDialog()
-        End Sub
-
-        Public Sub SetBarkodText()
-            For Each BarkodItem As LabelItem In Me
-                For i = 0 To Me.List.Count - 1
-                    Dim Itmx As LabelItem = CType(List(i), LabelItem)
-                    If Itmx.Type = LabelItem.ItemType.Text AndAlso BarkodItem.BarkodVeriAlanı = Itmx.Name Then
-                        BarkodItem.Text = Itmx.Text
-                        Exit For
-                    End If
-                Next
-            Next
-        End Sub
-
-        Public Sub SetBirlesikAlanlar()
-            For Each Itm As LabelItem In Me
-                If Itm.Type = LabelItem.ItemType.Text AndAlso Itm.RefAlanListesi.Count > 0 Then
-                    Itm.Text = ""
-
-                    For Each Rf As String In Itm.RefAlanListesi
-
-                        ' çift tırnak kontrolü
-                        If Rf.StartsWith(ControlChars.Quote) And Rf.EndsWith(ControlChars.Quote) Then
-                            Itm.Text &= Rf.Replace(ControlChars.Quote, vbNullString)
-                        Else
-                            For i = 0 To Me.List.Count - 1
-                                Dim Itmx As LabelItem = CType(List(i), LabelItem)
-                                If Itmx.Name = Rf Then
-                                    Itm.Text &= Itmx.Text
-                                    Exit For
-                                End If
-                            Next
-                        End If
-
-                    Next
-                End If
-            Next
-        End Sub
-
-        ' Yazdırma işlemi sırasında kenar boşluklarını çizen metot.
-        Private Sub DrawMarginsx(e As Printing.PrintPageEventArgs)
-            Dim MarginPen As New Pen(Brushes.Blue) With {.DashStyle = Drawing2D.DashStyle.Dash}
-            If DrawMargins Then
-                e.Graphics.DrawRectangle(MarginPen, e.MarginBounds)
-            End If
-        End Sub
-
-        ' Çoklu etiket yazdırma işlemi için ızgara çizgilerini çizen metot.
-        Private Sub DrawGrid(e As Printing.PrintPageEventArgs)
-            If CokluEtiket Then
-                Dim MyPen As New Pen(Brushes.Black) With {.DashStyle = Drawing2D.DashStyle.DashDot}
-
-                ' Satır çizgilerini çiz.
-                If EtiketSatırSayısı > 1 Then
-                    Dim SatırArası = e.MarginBounds.Height / EtiketSatırSayısı
-                    For i As Single = 1 To EtiketSatırSayısı - 1
-                        e.Graphics.DrawLine(MyPen,
-                                            CSng(e.MarginBounds.Left),
-                                            CSng(SatırArası * i + e.MarginBounds.Top),
-                                            CSng(e.MarginBounds.Width + e.MarginBounds.Left),
-                                            CSng(SatırArası * i + e.MarginBounds.Top))
-                    Next
-                End If
-
-                ' Sütun çizgilerini çiz.
-                If EtiketSutunSayısı > 1 Then
-                    Dim SutunArası = e.MarginBounds.Width / EtiketSutunSayısı
-                    For i As Single = 1 To EtiketSutunSayısı - 1
-                        e.Graphics.DrawLine(MyPen,
-                                            CSng(SutunArası * i + e.MarginBounds.Left),
-                                            CSng(e.MarginBounds.Top),
-                                            CSng(SutunArası * i + e.MarginBounds.Left),
-                                            CSng(e.MarginBounds.Height + e.MarginBounds.Top))
-                    Next
-                End If
-            End If
-        End Sub
-
-        ' Etiketleri yazdıran metot.
-        Private Sub PrintLabels(e As Printing.PrintPageEventArgs)
-            Dim SatırArası = e.MarginBounds.Height / EtiketSatırSayısı
-            Dim SutunArası = e.MarginBounds.Width / EtiketSutunSayısı
-
-            Dim Row As DataRow
-
-            ' Satır ve sütun döngüsü ile etiketleri yazdır.
-            For Strx = 1 To EtiketSatırSayısı
-                For Stn = 1 To EtiketSutunSayısı
-                    PrintLabelNum += 1
-
-                    ' Veri tablosundan veri al ve etiketlere uygula.
-                    If MyDataTable.Rows.Count > 0 Then
-                        Row = MyDataTable.Rows(PrintLabelNum - 1)
-
-                        For Each Itm As LabelProject.LabelItem In Me
-                            If Itm.Type = LabelProject.LabelItem.ItemType.Text Or
-                               Itm.Type = LabelProject.LabelItem.ItemType.Barcode Then
-
-                                If Itm.DataField.ToString.Length > 0 Then
-                                    If IsDBNull(Row(Itm.DataField)) Then
-                                        Itm.Text = ""
-                                    Else
-                                        Itm.Text = Row(Itm.DataField)
-                                    End If
-                                End If
-                            End If
-                        Next
-                    End If
-
-                    ' Birleşik alanları ve barkod metinlerini ayarla.
-                    SetBirlesikAlanlar()
-                    SetBarkodText()
-
-                    ' Etiket öğelerini yazdır.
-                    For Each Itm As LabelProject.LabelItem In Me
-                        Itm.Yazdır(e.Graphics, (Stn - 1) * SutunArası + e.MarginBounds.Left, (Strx - 1) * SatırArası + e.MarginBounds.Top)
-                    Next
-
-                    ' Tüm etiketler yazdırıldıysa çık.
-                    If PrintLabelNum >= MyDataTable.Rows.Count Then
-                        e.HasMorePages = False
-                        Exit Sub
-                    End If
-                Next
-            Next
-
-            ' Daha fazla sayfa olup olmadığını kontrol et.
-            If PrintLabelNum < MyDataTable.Rows.Count Then
-                e.HasMorePages = True
-            Else
-                e.HasMorePages = False
-            End If
-        End Sub
-
-        ' Yazdırma işlemini yöneten ana metot.
-        Private Sub mPrintDoc_PrintPage(sender As Object, e As Printing.PrintPageEventArgs) Handles mPrintDoc.PrintPage
-            ' Kenar boşluklarını çiz.
-            DrawMarginsx(e)
-
-            ' Izgara çizgilerini çiz.
-            DrawGrid(e)
-
-            ' Tüm sayfaları yazdır veya yalnızca seçili öğeleri yazdır.
-            If PrintAllPage Then
-                PrintLabels(e)
-            Else
-                SetBirlesikAlanlar()
-                SetBarkodText()
-
-                For Each Itm As LabelProject.LabelItem In Me
-                    Itm.Yazdır(e.Graphics, e.MarginBounds.Left, e.MarginBounds.Top)
-
-                    ' Seçili öğeyi vurgula.
-                    If (Not mSelectedItm Is Nothing) AndAlso Itm.Name = mSelectedItm.Name Then
-                        e.Graphics.DrawRectangle(New Pen(Color.Red, 1), Itm.x1 * mm - 1 + e.MarginBounds.Left, Itm.y1 * mm - 1 + e.MarginBounds.Top, Itm.Width * mm + 2, Itm.Height * mm + 2)
-                    End If
-                Next
-            End If
-        End Sub
-
-        Public Function PageSetup() As PageSettings
-            Dim PS As PageSettings = mPrintDoc.DefaultPageSettings
-
-            With mPageSetupDialog
-                .PageSettings = PS
-
-                If .ShowDialog() = DialogResult.OK Then
-                    PS = .PageSettings
-                    mPrintDoc.DefaultPageSettings = PS
-                End If
-
-            End With
-
-            Return PS
-
-        End Function
-
-        Public Function SetupDialog() As Boolean
-
-            Using SD As New SetupDialog
-                SD.PrintDoc = mPrintDoc
-                SD.ShowDialog()
-            End Using
-
-            Return True
-        End Function
-
-#Region " XML / JSON Oku - Yaz"
-
-        Public Sub WriteXML(File As String)
-
-            Dim ColorConv As New ColorConverter
-
-            Dim settings As New XmlWriterSettings()
-            settings.Indent = True
-
-            Try
-
-                If IO.File.Exists(File) Then IO.File.Delete(File)
-
-                Using XmlWrt As XmlWriter = XmlWriter.Create(File, settings)
-
-                    With XmlWrt
-
-                        .WriteStartDocument()
-                        .WriteComment(Açıklama)
-
-                        .WriteStartElement("Etiket")
-
-                        .WriteStartElement("PageSettings")
-                        With PrintDoc.DefaultPageSettings
-                            XmlWrt.WriteAttributeString("PaperName", .PaperSize.PaperName)
-                            XmlWrt.WriteAttributeString("PaperKind", .PaperSize.Kind.ToString)
-                            XmlWrt.WriteAttributeString("PaperHeight", .PaperSize.Height.ToString)
-                            XmlWrt.WriteAttributeString("PaperWidth", .PaperSize.Width.ToString)
-                            XmlWrt.WriteAttributeString("PaperRawKind", .PaperSize.RawKind.ToString)
-                            XmlWrt.WriteAttributeString("TopMargin", .Margins.Top.ToString)
-                            XmlWrt.WriteAttributeString("BottomMargin", .Margins.Bottom.ToString)
-                            XmlWrt.WriteAttributeString("LeftMargin", .Margins.Left.ToString)
-                            XmlWrt.WriteAttributeString("RightMargin", .Margins.Right.ToString)
-                            XmlWrt.WriteAttributeString("Landscape", .Landscape.ToString)
-                        End With
-                        .WriteEndElement() 'PageSettings
-
-                        .WriteStartElement("Data")
-                        .WriteAttributeString("DSN", DSNName)
-                        .WriteAttributeString("SQL", SQLString)
-                        .WriteEndElement()  'Data
-
-                        .WriteStartElement("Parametre")
-                        For Each Rw As DataRow In ParameterTable.Rows
-                            .WriteStartElement("ParametreItem")
-                            .WriteAttributeString("P_Name", Rw("PName"))
-                            .WriteAttributeString("P_Value", Rw("PValue"))
-                            .WriteEndElement() 'ParametreItem
-                        Next
-                        .WriteEndElement()  'Parametre
-
-                        .WriteStartElement("EtiketYerleşim")
-                        .WriteAttributeString("ÇokluEtiket", CokluEtiket.ToString)
-                        .WriteAttributeString("SatırSayısı", EtiketSatırSayısı)
-                        .WriteAttributeString("SutunSayısı", EtiketSutunSayısı)
-                        .WriteEndElement() 'EtiketYerleşim
-
-                        .WriteStartElement("LabelElements")
-                        For Each Itm As LabelItem In List.Values
-                            .WriteStartElement("Item")
-
-                            .WriteAttributeString("Name", Itm.Name)
-                            .WriteAttributeString("Text", Itm.Text)
-                            .WriteAttributeString("Type", Itm.Type.ToString)
-                            .WriteAttributeString("x1", Itm.x1.ToString)
-                            .WriteAttributeString("y1", Itm.y1.ToString)
-                            .WriteAttributeString("Width", Itm.Width.ToString)
-                            .WriteAttributeString("Height", Itm.Height.ToString)
-                            .WriteAttributeString("BarcodePrefix", Itm.BarcodePrefixChar)
-                            .WriteAttributeString("BarcodeType", Itm.BarcodeType.ToString)
-                            .WriteAttributeString("BarcodeText", Itm.BarcodeText.ToString)
-                            .WriteAttributeString("TextAlign", Itm.TextAlign.ToString)
-                            .WriteAttributeString("LineColor", ColorConv.ConvertToString(Itm.LineColor))
-                            .WriteAttributeString("LineWidth", Itm.LineWidth.ToString)
-                            .WriteAttributeString("DataField", Itm.DataField)
-                            .WriteAttributeString("BarkodVeriAlanı", Itm.BarkodVeriAlanı)
-                            .WriteAttributeString("RefAlanListesi", String.Join(";", Itm.RefAlanListesi))
-
-                            .WriteStartElement("Font")
-                            .WriteAttributeString("FontName", Itm.MyFont.Name)
-                            .WriteAttributeString("Size", Itm.MyFont.Size)
-                            .WriteAttributeString("Bold", Itm.MyFont.Bold)
-                            .WriteAttributeString("Italic", Itm.MyFont.Italic)
-                            .WriteAttributeString("ForeColor", ColorConv.ConvertToString(Itm.ForeColor))
-                            .WriteAttributeString("BackColor", ColorConv.ConvertToString(Itm.BackColor))
-                            .WriteAttributeString("Underline", Itm.Underline.ToString())
-                            .WriteEndElement() 'Font
-
-                            '********** resim kaydet
-                            If Not IsNothing(Itm.Image) Then
-
-                                Dim bmp As Bitmap = Itm.Image
-                                Dim MS As New MemoryStream
-
-                                bmp.Save(MS, Drawing.Imaging.ImageFormat.Bmp)
-
-                                Dim Bytes() As Byte = MS.ToArray
-
-                                .WriteStartElement("Resim")
-                                .WriteBase64(Bytes, 0, Bytes.Length)
-                                .WriteEndElement()  'Resim
-                            End If
-
-                            .WriteEndElement() 'Item
-                        Next
-
-                        .WriteEndElement() 'LabelElements
-
-                        .WriteEndElement() 'Etiket
-
-                        .WriteEndDocument()
-                        .Flush()
-                        .Close()
-
-                    End With
-
-                End Using
-
-                MessageBox.Show(File & " XML Dosyası Kaydedildi", "Dosya Kayıt", MessageBoxButtons.OK, MessageBoxIcon.Information)
-
-            Catch ex As Exception
-                MsgBox(ex.Message, MsgBoxStyle.Critical, "XML Write Error")
-            End Try
-        End Sub
-
-        Public Sub ReadXML(File As String)
-
-            Dim LblItm As LabelItem = Nothing
-            Dim XR As XmlTextReader = Nothing
-
-            Try
-                If (IO.File.Exists(File)) Then
-
-                    XR = New XmlTextReader(File)
-                    Me.Clear()
-
-                    While XR.Read()
-                        Select Case XR.NodeType
-                            Case XmlNodeType.XmlDeclaration
-                            Case XmlNodeType.Whitespace
-
-                            Case XmlNodeType.Comment
-                                Açıklama = XR.Value
-
-                            Case XmlNodeType.Element
-
-                                Select Case XR.Name
-                                    Case "Etiket"
-
-                                    Case "PageSettings"
-                                        ReadPaperInfo(XR)
-
-                                    Case "Data"
-                                        If XR.HasAttributes Then
-                                            While XR.MoveToNextAttribute
-                                                Select Case XR.Name
-                                                    Case "DSN"
-                                                        DSNName = XR.Value
-                                                    Case "SQL"
-                                                        SQLString = XR.Value
-                                                End Select
-                                            End While
-                                        End If
-
-                                    Case "ParametreItem"
-                                        If XR.HasAttributes Then
-                                            Dim PN As String = ""
-                                            Dim PV As String = ""
-                                            While XR.MoveToNextAttribute
-                                                Select Case XR.Name
-                                                    Case "P_Name"
-                                                        PN = XR.Value
-                                                    Case "P_Value"
-                                                        PV = XR.Value
-                                                End Select
-                                            End While
-                                            ParameterTable.Rows.Add(PN, PV)
-                                        End If
-
-                                    Case "EtiketYerleşim"
-                                        If XR.HasAttributes Then
-                                            While XR.MoveToNextAttribute
-                                                Select Case XR.Name
-                                                    Case "ÇokluEtiket"
-                                                        CokluEtiket = CBool(XR.Value)
-                                                    Case "SatırSayısı"
-                                                        EtiketSatırSayısı = CInt(XR.Value)
-                                                    Case "SutunSayısı"
-                                                        EtiketSutunSayısı = CInt(XR.Value)
-                                                End Select
-                                            End While
-                                        End If
-
-                                        '.WriteStartElement("")
-                                        '.WriteAttributeString(, CokluEtiket.ToString)
-                                        '.WriteAttributeString(, EtiketSatırSayısı)
-                                        '.WriteAttributeString(, EtiketSutunSayısı)
-
-                                    Case "LabelElements"
-
-                                    Case "Item"
-                                        LblItm = ReadLabelItmFromXml(XR)
-                                        List.Add(LblItm.ItemNumber, LblItm)
-
-                                    Case "Font"
-                                        If Not IsNothing(LblItm) Then
-                                            LblItm.MyFont = ReadFontXml(XR)
-                                            LblItm.ForeColor = ReadColorXml(XR, "ForeColor")
-                                            LblItm.BackColor = ReadColorXml(XR, "BackColor")
-                                            LblItm.Underline = ReadBooleanXml(XR, "Underline")
-                                        End If
-
-                                    Case "Resim"
-                                        If Not IsNothing(LblItm) Then
-                                            LblItm.Image = ReadImageFromXml(XR)
-                                        End If
-                                End Select
-                        End Select
-                    End While
-                Else
-                    MessageBox.Show("The filename you selected was not found.")
-                End If
-
-            Catch ex As Exception
-                MsgBox(ex.Message & " - " & XR.Name, MsgBoxStyle.Critical, "XML Read Error ")
-                Me.Clear()
-            End Try
-        End Sub
-
-        Public Sub WriteXMLModern(File As String)
-            Try
-                Dim serializer As New Xml.Serialization.XmlSerializer(GetType(Label))
-                Using writer As New StreamWriter(File)
-                    serializer.Serialize(writer, Me)
-                End Using
-                MessageBox.Show(File & " XML Dosyası Kaydedildi", "Dosya Kayıt", MessageBoxButtons.OK, MessageBoxIcon.Information)
-            Catch ex As Exception
-                HandleError("XML Write Error", ex)
-            End Try
-        End Sub
-
-        Public Sub ReadXMLModern(File As String)
-            Try
-                If IO.File.Exists(File) Then
-                    Dim serializer As New Xml.Serialization.XmlSerializer(GetType(Label))
-                    Using reader As New StreamReader(File)
-                        Dim deserializedLabel As Label = CType(serializer.Deserialize(reader), Label)
-                        Me.List = deserializedLabel.List
-                        Me.MyDataTable = deserializedLabel.MyDataTable
-                        ' Diğer özellikler de burada kopyalanabilir.
-                    End Using
-                Else
-                    MessageBox.Show("The filename you selected was not found.")
-                End If
-            Catch ex As Exception
-                HandleError("XML Read Error", ex)
-            End Try
-        End Sub
-
-        ' JSON yazma metodu.
-        Public Sub WriteJSON(File As String)
-            Try
-                Dim json As String = Newtonsoft.Json.JsonConvert.SerializeObject(Me, Newtonsoft.Json.Formatting.Indented)
-                IO.File.WriteAllText(File, json)
-                MessageBox.Show(File & " JSON Dosyası Kaydedildi", "Dosya Kayıt", MessageBoxButtons.OK, MessageBoxIcon.Information)
-            Catch ex As Exception
-                HandleError("JSON Write Error", ex)
-            End Try
-        End Sub
-
-        ' JSON okuma metodu.
-        Public Sub ReadJSON(File As String)
-            Try
-                If IO.File.Exists(File) Then
-                    Dim json As String = IO.File.ReadAllText(File)
-                    Dim deserializedLabel As Label = Newtonsoft.Json.JsonConvert.DeserializeObject(Of Label)(json)
-                    Me.List = deserializedLabel.List
-                    Me.MyDataTable = deserializedLabel.MyDataTable
-                    ' Diğer özellikler de burada kopyalanabilir.
-                Else
-                    MessageBox.Show("The filename you selected was not found.")
-                End If
-            Catch ex As Exception
-                HandleError("JSON Read Error", ex)
-            End Try
-        End Sub
-
-        ' Format seçimine göre yazma işlemi.
-        Public Sub WriteToFile(File As String)
-            Select Case PreferredFileFormat
-                Case FileFormat.XML
-                    WriteXML(File)
-                Case FileFormat.JSON
-                    WriteJSON(File)
-            End Select
-        End Sub
-
-        ' Format seçimine göre okuma işlemi.
-        Public Sub ReadFromFile(File As String)
-            Select Case PreferredFileFormat
-                Case FileFormat.XML
-                    ReadXML(File)
-                Case FileFormat.JSON
-                    ReadJSON(File)
-            End Select
-        End Sub
-
-        Private Function ReadFontXml(FontXml As XmlReader) As Font
-            Dim FontName As String = "Arial"
-            Dim FontSize As Integer = DefaultFontSize
-            Dim Bold As Boolean = False
-            Dim Italik As Boolean = False
-
-            If FontXml.HasAttributes Then
-                While FontXml.MoveToNextAttribute
-                    Select Case FontXml.Name
-                        Case "FontName"
-                            FontName = FontXml.Value
-                        Case "Size"
-                            FontSize = CInt(FontXml.Value)
-                        Case "Bold"
-                            Bold = CBool(FontXml.Value)
-                        Case "Italic"
-                            Italik = CBool(FontXml.Value)
-                    End Select
-                End While
-            End If
-
-            Dim FStyle As FontStyle = 0
-
-            If Bold Then FStyle = FStyle Or FontStyle.Bold
-            If Italik Then FStyle = FStyle Or FontStyle.Italic
-
-            Return New Font(FontName, FontSize, FStyle)
-        End Function
-
-        Private Function ReadLabelItmFromXml(LblXml As XmlReader) As LabelItem
-            Dim Itm As New LabelItem
-
-            If LblXml.HasAttributes Then
-                While LblXml.MoveToNextAttribute
-                    Select Case LblXml.Name
-                        Case "Name"
-                            Itm.Name = LblXml.Value
-                        Case "Text"
-                            Itm.Text = LblXml.Value
-                        Case "Type"
-                            Select Case LblXml.Value
-                                Case "Label"
-                                    Itm.Type = LabelItem.ItemType.Label
-                                Case "Barcode"
-                                    Itm.Type = LabelItem.ItemType.Barcode
-                                Case "Box"
-                                    Itm.Type = LabelItem.ItemType.Box
-                                Case "Text"
-                                    Itm.Type = LabelItem.ItemType.Text
-                                Case "Line"
-                                    Itm.Type = LabelItem.ItemType.Line
-                                Case "Image"
-                                    Itm.Type = LabelItem.ItemType.Image
-                            End Select
-                        Case "x1"
-                            Itm.x1 = CSng(LblXml.Value)
-                        Case "y1"
-                            Itm.y1 = CSng(LblXml.Value)
-                        Case "Width"
-                            Itm.Width = CSng(LblXml.Value)
-                        Case "Height"
-                            Itm.Height = CSng(LblXml.Value)
-                        Case "BarcodePrefix"
-                            Itm.BarcodePrefixChar = LblXml.Value
-                        Case "BarcodeType"
-
-                            Select Case LblXml.Value
-                                Case "Code39"
-                                    Itm.BarcodeType = LabelItem.BarcodeTypes.Code39
-                                Case "Code128"
-                                    Itm.BarcodeType = LabelItem.BarcodeTypes.Code128
-                                Case "EAN_13"
-                                    Itm.BarcodeType = LabelItem.BarcodeTypes.EAN_13
-                                Case "QR"
-                                    Itm.BarcodeType = LabelItem.BarcodeTypes.QR
-                                Case "DATA_MATRIX"
-                                    Itm.BarcodeType = LabelItem.BarcodeTypes.DATA_MATRIX
-                            End Select
-
-                        Case "BarcodeText"
-                            Select Case LblXml.Value
-                                Case "True"
-                                    Itm.BarcodeText = True
-                                Case "False"
-                                    Itm.BarcodeText = False
-                            End Select
-
-                        Case "TextAlign"
-                            Select Case LblXml.Value
-                                Case "BottomCenter"
-                                    Itm.TextAlign = ContentAlignment.BottomCenter
-                                Case "BottomLeft"
-                                    Itm.TextAlign = ContentAlignment.BottomLeft
-                                Case "BottomRight"
-                                    Itm.TextAlign = ContentAlignment.BottomRight
-                                Case "MiddleCenter"
-                                    Itm.TextAlign = ContentAlignment.MiddleCenter
-                                Case "MiddleLeft"
-                                    Itm.TextAlign = ContentAlignment.MiddleLeft
-                                Case "MiddleRight"
-                                    Itm.TextAlign = ContentAlignment.MiddleRight
-                                Case "TopCenter"
-                                    Itm.TextAlign = ContentAlignment.TopCenter
-                                Case "TopLeft"
-                                    Itm.TextAlign = ContentAlignment.TopLeft
-                                Case "TopRight"
-                                    Itm.TextAlign = ContentAlignment.TopRight
-                                Case Else
-                                    Itm.TextAlign = ContentAlignment.TopLeft
-                            End Select
-                        Case "LineColor"
-                            Dim ColorConv As New ColorConverter
-                            Itm.LineColor = ColorConv.ConvertFromString(LblXml.Value)
-                        Case "LineWidth"
-                            Itm.LineWidth = CSng(LblXml.Value)
-                        Case "DataField"
-                            Itm.DataField = LblXml.Value
-                        Case "BarkodVeriAlanı"
-                            Itm.BarkodVeriAlanı = LblXml.Value
-                        Case "RefAlanListesi"
-                            Itm.RefAlanListesi = LblXml.Value  'LblXml.Value.Split(";"c).ToList()
-                    End Select
-                End While
-            End If
-
-            Return Itm
-        End Function
-
-        Private Function ReadColorXml(FontXml As XmlReader, attributeName As String) As Color
-            Dim ColorConv As New ColorConverter
-            Dim colorString As String = ""
-
-            If FontXml.HasAttributes Then
-                FontXml.MoveToAttribute(attributeName)
-                If Not String.IsNullOrEmpty(FontXml.Value) Then
-                    colorString = FontXml.Value
-                End If
-            End If
-
-            If String.IsNullOrEmpty(colorString) Then
-                Return Color.Black ' Varsayılan renk
-            Else
-                Return CType(ColorConv.ConvertFromString(colorString), Color)
-            End If
-        End Function
-
-        Private Function ReadBooleanXml(FontXml As XmlReader, attributeName As String) As Boolean
-            Dim boolValue As Boolean = False
-
-            If FontXml.HasAttributes Then
-                FontXml.MoveToAttribute(attributeName)
-                If Not String.IsNullOrEmpty(FontXml.Value) Then
-                    boolValue = CBool(FontXml.Value)
-                End If
-            End If
-
-            Return boolValue
-        End Function
-
-        Private Function ReadPaperInfo(Xr As XmlReader)
-            Dim PgSettings As New Printing.PageSettings
-
-            Dim name As String = ""
-            Dim kind As String = ""
-            Dim height As Integer = 0
-            Dim width As Integer = 0
-            Dim rawkind As Integer = 0
-            Dim top As Integer = 0
-            Dim bottom As Integer = 0
-            Dim left As Integer = 0
-            Dim right As Integer = 0
-            Dim landscape As Boolean = False
-
-            If Xr.HasAttributes Then
-                While Xr.MoveToNextAttribute
-
-                    Select Case Xr.Name
-                        Case "PaperName"
-                            name = Xr.Value
-                        Case "PaperKind"
-                            kind = Xr.Value
-                        Case "PaperHeight"
-                            If IsNumeric(Xr.Value) Then height = CInt(Xr.Value)
-                        Case "PaperWidth"
-                            If IsNumeric(Xr.Value) Then width = CInt(Xr.Value)
-                        Case "PaperRawKind"
-                            If IsNumeric(Xr.Value) Then rawkind = CInt(Xr.Value)
-                        Case "TopMargin"
-                            If IsNumeric(Xr.Value) Then top = CInt(Xr.Value)
-                        Case "BottomMargin"
-                            If IsNumeric(Xr.Value) Then bottom = CInt(Xr.Value)
-                        Case "LeftMargin"
-                            If IsNumeric(Xr.Value) Then left = CInt(Xr.Value)
-                        Case "RightMargin"
-                            If IsNumeric(Xr.Value) Then right = CInt(Xr.Value)
-                        Case "Landscape"
-                            landscape = IIf(Xr.Value = "True", True, False)
-                    End Select
-                End While
-            End If
-
-            Try
-                With PgSettings
-
-                    If kind = "Custom" Then 'Printing.PaperKind.Custom 
-                        Dim PS As New PaperSize
-                        With PS
-                            .PaperName = name
-                            .Height = height
-                            .Width = width
-                            .RawKind = rawkind
-                        End With
-
-                        .PaperSize = PS
-
-                    Else
-                        For Each Paper As PaperSize In PrintDoc.PrinterSettings.PaperSizes 'PaperKindList
-                            If Paper.PaperName = name Then
-                                .PaperSize = Paper
-                                Exit For
-                            End If
-                        Next
-                    End If
-
-                    With .Margins
-                        .Top = top
-                        .Bottom = bottom
-                        .Left = left
-                        .Right = right
-                    End With
-
-                    .Landscape = landscape
-                End With
-
-                'For Each Pp As PaperSize In PrintDocument1.PrinterSettings.PaperSizes
-                '	If Pp.PaperName = Paper Then
-                '		PrintDocument1.DefaultPageSettings.PaperSize = Pp
-                '		Exit For
-                '	End If
-                'Next
-
-                PrintDoc.DefaultPageSettings = PgSettings
-
-            Catch ex As Exception
-                MsgBox(ex.Message)
-            End Try
-
-            Return ""
-        End Function
-
-        Private Function ReadImageFromXml(ImgXml As XmlReader) As Image
-            Dim img As Image = Nothing
-            Dim Bytes() As Byte = Nothing
-
-            If ImgXml.Read Then
-                Bytes = Convert.FromBase64String(ImgXml.Value)
-                img = Image.FromStream(New MemoryStream(Bytes))
-            End If
-
-            Return img
-        End Function
-
-#End Region
-
-#Region "Read-Write PaperSettings to Registry"
-        Public Sub WritePaperSettingToReg(AppName As String, Optional Section As String = "PaperSettings")
-            With PrintDoc.DefaultPageSettings
-                SaveSetting(AppName, Section, "PaperName", .PaperSize.PaperName)
-                SaveSetting(AppName, Section, "PaperKind", .PaperSize.Kind.ToString)
-                SaveSetting(AppName, Section, "PaperHeight", .PaperSize.Height.ToString)
-                SaveSetting(AppName, Section, "PaperWidth", .PaperSize.Width.ToString)
-                SaveSetting(AppName, Section, "PaperRawKind", .PaperSize.RawKind.ToString)
-                SaveSetting(AppName, Section, "TopMargin", .Margins.Top.ToString)
-                SaveSetting(AppName, Section, "BottomMargin", .Margins.Bottom.ToString)
-                SaveSetting(AppName, Section, "LeftMargin", .Margins.Left.ToString)
-                SaveSetting(AppName, Section, "RightMargin", .Margins.Right.ToString)
-                SaveSetting(AppName, Section, "Landscape", .Landscape.ToString)
-            End With
-        End Sub
-
-        Public Sub ReadPaperSettingFromReg(AppName As String,
-                                           Optional Section As String = "PaperSettings",
-                                           Optional DefPS As PageSettings = Nothing)
-
-            If DefPS Is Nothing Then
-                'Throw New ArgumentNullException(NameOf(DefaultSettings))
-                DefPS = New PageSettings With
-                    {.PaperSize = New PaperSize With {.PaperName = "A4", .RawKind = 9},
-                    .Landscape = False,
-                    .Margins = New Margins With {.Top = DefaultMargin, .Bottom = DefaultMargin, .Left = DefaultMargin, .Right = DefaultMargin}
-                }
-            End If
-
-            Dim PgSettings As New Printing.PageSettings
-
-            Dim name As String = GetSetting(AppName, Section, "PaperName", DefPS.PaperSize.PaperName)
-            Dim kind As String = GetSetting(AppName, Section, "PaperKind", DefPS.PaperSize.Kind)
-            Dim height As Integer = GetSetting(AppName, Section, "PaperHeight", DefPS.PaperSize.Height)
-            Dim width As Integer = GetSetting(AppName, Section, "PaperWidth", DefPS.PaperSize.Width)
-            Dim rawkind As Integer = GetSetting(AppName, Section, "PaperRawKind", DefPS.PaperSize.RawKind)
-            Dim top As Integer = GetSetting(AppName, Section, "TopMargin", DefPS.Margins.Top)
-            Dim bottom As Integer = GetSetting(AppName, Section, "BottomMargin", DefPS.Margins.Bottom)
-            Dim left As Integer = GetSetting(AppName, Section, "LeftMargin", DefPS.Margins.Left)
-            Dim right As Integer = GetSetting(AppName, Section, "RightMargin", DefPS.Margins.Right)
-            Dim landscape As Boolean = GetSetting(AppName, Section, "Landscape", DefPS.Landscape)
-
-            Try
-                With PgSettings
-
-                    If kind = "Custom" Then 'Printing.PaperKind.Custom 
-                        Dim PS As New PaperSize
-                        With PS
-                            .PaperName = name
-                            .Height = height
-                            .Width = width
-                            .RawKind = rawkind
-                        End With
-
-                        .PaperSize = PS
-
-                    Else
-                        For Each Paper As PaperSize In PrintDoc.PrinterSettings.PaperSizes 'PaperKindList
-                            If Paper.PaperName = name Then
-                                .PaperSize = Paper
-                                Exit For
-                            End If
-                        Next
-                    End If
-
-                    With .Margins
-                        .Top = top
-                        .Bottom = bottom
-                        .Left = left
-                        .Right = right
-                    End With
-
-                    .Landscape = landscape
-                End With
-
-                PrintDoc.DefaultPageSettings = PgSettings
-
-            Catch ex As Exception
-                MsgBox(ex.Message)
-            End Try
-
-        End Sub
-
-
-#End Region
 
         Public Interface IUserNotifier
             Sub Notify(message As String, title As String, icon As MessageBoxIcon)
@@ -1241,8 +666,8 @@ Public Class LabelProject
             Try
                 IO.File.AppendAllText(_logFilePath, logMessage & Environment.NewLine)
             Catch ioEx As Exception
-                ' Eğer loglama başarısız olursa, kullanıcıya bir hata mesajı göster.
-                MessageBox.Show("Error logging failed: " & ioEx.Message, "Logging Error", MessageBoxButtons.OK, MessageBoxIcon.Error)
+                ' Log yazılamıyorsa (ör. salt okunur klasör) asıl hatayı bildirmeyi engelleme.
+                Trace.TraceError("Error logging failed: " & ioEx.Message)
             End Try
         End Sub
 
@@ -1263,363 +688,5 @@ Public Class LabelProject
         End Class
     End Class
 
-    Public Class LabelItem
-
-        Public Enum ItemType As Byte
-            Label
-            Text
-            Barcode
-            Box
-            Line
-            Image
-        End Enum
-
-        Public Enum BarcodeTypes As Byte
-            Code39
-            Code128
-            EAN_13
-            QR
-            DATA_MATRIX
-        End Enum
-
-        Public Enum DataFieldType
-            Text
-            Number
-            Date_
-            Boolean_
-        End Enum
-
-#Region " Properties"
-        Public ItemNumber As Integer
-
-        <CategoryAttribute("Genel"), Description("Nesne Adı")>
-        Public Property Name As String
-
-        <CategoryAttribute("Genel"), Description("Nesne Tipi")>
-        Public Property Type As ItemType = ItemType.Label
-
-        <CategoryAttribute("Text"), Description("Nesne verisi")>
-        Public Property Text As String = "New Item"
-
-        '<TypeConverter(GetType(DataFieldList)), CategoryAttribute("Data"), DescriptionAttribute("Nesne Data alanı")> _
-        <CategoryAttribute("Data"), DescriptionAttribute("Nesne Data alanı")>
-        Public Property DataField As String = ""  'DataFieldType = DataFieldType.Text
-
-        <Category("Data"), Description("Birleştirilecek alanların listesi")>
-        Public Property RefAlanListesi As String = ""  'List(Of String) = New List(Of String)()
-
-        <CategoryAttribute("Yer"), Description("Nesne Sol üst köşe X koordinatı")>
-        Public Property x1 As Single = 10
-
-        <CategoryAttribute("Yer"), Description("Nesne Sol üst köşe Y koordinatı")>
-        Public Property y1 As Single = 10
-
-        <CategoryAttribute("Boyut"), Description("Nesne genişliği")>
-        Public Property Width As Single = 100
-
-        <CategoryAttribute("Boyut"), Description("Nesne yüksekliği")>
-        Public Property Height As Single = 10
-
-        <CategoryAttribute("Barkod"), Description("Barkod için Prefix karakteri")>
-        Public Property BarcodePrefixChar As String = ""
-
-        <CategoryAttribute("Text"), Description("Nesne yazı fontu")>
-        Public Property MyFont As Font = New Font("Arial", DefaultFontSize)
-
-        <CategoryAttribute("Text"), Description("Yazı hizalama şekli")>
-        Public Property TextAlign As ContentAlignment = ContentAlignment.TopLeft
-
-        <CategoryAttribute("Text"), Description("Yazı rengi")>
-        Public Property ForeColor As Color = Color.Black
-        <CategoryAttribute("Text"), Description("Arka plan rengi")>
-        Public Property BackColor As Color = Color.White
-        <CategoryAttribute("Text"), Description("Altı çizili")>
-        Public Property Underline As Boolean = False
-
-        <CategoryAttribute("Çizgi"), Description("Nesne çizgi rengi")>
-        Public Property LineColor As Color = Color.Black
-        <CategoryAttribute("Çizgi"), Description("Nesne çizgi kalınlığı")> Public Property LineWidth As Single = DefaultLineWidth
-        <CategoryAttribute("Barkod"), Description("Barkod Tipi")> Public Property BarcodeType As BarcodeTypes
-
-        '<TypeConverter(GetType(VeriFieldList)),
-        'CategoryAttribute("Barkod"),
-        'DescriptionAttribute("Barkod veri alanı")> _
-
-        <CategoryAttribute("Barkod"), DescriptionAttribute("Barkod veri alanı")> Public Property BarkodVeriAlanı As String = ""
-
-        <CategoryAttribute("Barkod"), Description("Barkod alt yazı")>
-        Public Property BarcodeText As Boolean = True
-        <CategoryAttribute("Resim"), Description("Resim")> Public Property Image As Image
-
-        Public Grf As Drawing.Graphics
-#End Region
-
-        Public Sub New(Optional ItemType As ItemType = ItemType.Label, Optional Ad As String = vbNullString)
-            ItemCount += 1
-            ItemNumber = ItemCount
-            Type = ItemType
-
-            If Ad = vbNullString Then
-                Select Case ItemType
-                    Case ItemType.Label
-                        Name = "Etiket Alanı " & ItemCount.ToString
-                    Case LabelItem.ItemType.Text
-                        Name = "Yazı Alanı" & ItemCount.ToString
-                    Case LabelItem.ItemType.Barcode
-                        Name = "Barkod Alanı " & ItemCount.ToString
-                    Case LabelItem.ItemType.Box
-                        Name = "Kutu " & ItemCount.ToString
-                    Case LabelItem.ItemType.Line
-                        Name = "Cizgi " & ItemCount.ToString
-                    Case LabelItem.ItemType.Image
-                        Name = "Resim " & ItemCount.ToString
-                End Select
-            Else
-                Name = Ad
-            End If
-
-        End Sub
-
-        Public Sub Yazdır(Grafics As Drawing.Graphics, X0 As Single, Y0 As Single)
-
-            Grf = Grafics
-
-            Select Case Type
-                Case ItemType.Label
-                    DrawText(X0, Y0)
-                Case ItemType.Barcode
-                    DrawBarcode(X0, Y0)
-                Case ItemType.Text
-                    DrawText(X0, Y0)
-                Case ItemType.Box
-                    DrawBox(X0, Y0)
-                Case ItemType.Line
-                    DrawLine(X0, Y0)
-                Case ItemType.Image
-                    DrawImage(X0, Y0)
-            End Select
-        End Sub
-
-#Region "Drawing Items"
-        Private Sub DrawText(X0 As Single, Y0 As Single)
-            Dim prFont As Font = MyFont
-            Dim Sf As New StringFormat
-
-            ' X hesapla
-            Select Case TextAlign
-                Case ContentAlignment.BottomLeft, ContentAlignment.MiddleLeft, ContentAlignment.TopLeft
-                    Sf.Alignment = StringAlignment.Near
-                Case ContentAlignment.BottomRight, ContentAlignment.MiddleRight, ContentAlignment.TopRight
-                    Sf.Alignment = StringAlignment.Far
-                Case ContentAlignment.BottomCenter, ContentAlignment.MiddleCenter, ContentAlignment.TopCenter
-                    Sf.Alignment = StringAlignment.Center
-            End Select
-
-            ' Y Hesapla
-            Select Case TextAlign
-                Case ContentAlignment.BottomCenter, ContentAlignment.BottomLeft, ContentAlignment.BottomRight
-                    Sf.LineAlignment = StringAlignment.Far
-                Case ContentAlignment.MiddleCenter, ContentAlignment.MiddleLeft, ContentAlignment.MiddleRight
-                    Sf.LineAlignment = StringAlignment.Center
-                Case ContentAlignment.TopCenter, ContentAlignment.TopLeft, ContentAlignment.TopRight
-                    Sf.LineAlignment = StringAlignment.Near
-            End Select
-
-            Sf.FormatFlags = Sf.FormatFlags And StringFormatFlags.NoWrap
-
-            Dim Layout As New RectangleF(x1 * mm + X0, y1 * mm + Y0, Width * mm, Height * mm)
-
-            ' Arka plan rengini çiz
-            If BackColor <> Color.Transparent Then
-                Dim BackBrush As New SolidBrush(BackColor)
-                Grf.FillRectangle(BackBrush, Layout)
-            End If
-
-            Dim FStyle As FontStyle = 0
-            If Underline Then FStyle = FStyle Or FontStyle.Underline
-
-            Dim NewFont As New Font(MyFont.FontFamily, MyFont.Size, MyFont.Style Or FStyle)
-
-            ' Metni çiz
-            Dim ForeBrush As New SolidBrush(ForeColor)
-            Grf.DrawString(Text, NewFont, ForeBrush, Layout, New StringFormat(Sf))
-        End Sub
-
-        Private Sub DrawBarcode(X0 As Single, Y0 As Single)
-            Dim Img As Image = Nothing
-
-            Dim BCode As New ZXing.BarcodeWriter
-
-            Dim TmpText As String = BarcodePrefixChar & Text.TrimEnd
-
-            Select Case BarcodeType
-                Case BarcodeTypes.Code128
-
-                    Try
-                        BCode.Format = ZXing.BarcodeFormat.CODE_128
-                        'BCode.Options.Height = DefaultBarcodeHeight * mm
-                        BCode.Options.Height = Height * mm
-                        BCode.Options.PureBarcode = BarcodeText
-                        Img = BCode.Write(TmpText)
-                    Catch ex As Exception
-                        Img = Nothing
-                    End Try
-
-                Case BarcodeTypes.Code39
-
-                    Try
-                        BCode.Format = ZXing.BarcodeFormat.CODE_39
-                        'BCode.Options.Height = DefaultBarcodeHeight * mm
-                        BCode.Options.Height = Height * mm
-                        BCode.Options.PureBarcode = BarcodeText
-                        Img = BCode.Write(TmpText)
-                    Catch ex As Exception
-                        Img = Nothing
-                    End Try
-                Case BarcodeTypes.EAN_13
-
-                    Try
-                        BCode.Format = ZXing.BarcodeFormat.EAN_13
-
-                        'BCode.Options.Height = DefaultBarcodeHeight * mm
-                        'BCode.Options.Width = DefaultBarcodeWidth * mm
-                        BCode.Options.Height = Height * mm
-                        BCode.Options.Width = Width * mm
-
-                        BCode.Options.PureBarcode = BarcodeText
-                        If (TmpText).Length = 12 Then
-                            Img = BCode.Write(TmpText)
-                        ElseIf (TmpText).Length > 12 Then
-                            Img = BCode.Write((TmpText).Substring(0, 12))
-                        Else
-                            Img = Nothing
-                        End If
-
-                    Catch ex As Exception
-                        Img = Nothing
-                    End Try
-
-                Case BarcodeTypes.QR
-                    Try
-                        BCode.Format = ZXing.BarcodeFormat.QR_CODE
-                        'BCode.Options.Height = DefaultBarcodeHeight * mm
-                        'BCode.Options.Width = DefaultBarcodeWidth * mm
-                        BCode.Options.Height = Height * mm
-                        BCode.Options.Width = Width * mm
-
-                        Img = BCode.Write(TmpText)
-                    Catch ex As Exception
-                        Img = Nothing
-                    End Try
-
-                Case BarcodeTypes.DATA_MATRIX
-                    Try
-                        BCode.Format = ZXing.BarcodeFormat.DATA_MATRIX
-                        'BCode.Options.Height = DefaultBarcodeHeight * mm
-                        'BCode.Options.Width = DefaultBarcodeWidth * mm
-                        BCode.Options.Height = Height * mm
-                        BCode.Options.Width = Width * mm
-                        Img = BCode.Write(TmpText)
-                    Catch ex As Exception
-                        Img = Nothing
-                    End Try
-
-            End Select
-            Try
-                If Not IsNothing(Img) Then Grf.DrawImage(Img, x1 * mm + X0, y1 * mm + Y0)
-            Catch ex As Exception
-                MsgBox(ex.Message, MsgBoxStyle.Critical, "Barkod Yazdırma Hatası")
-            End Try
-
-        End Sub
-
-        Private Sub DrawBox(X0 As Single, Y0 As Single)
-            Dim LineBrush As Brush = New SolidBrush(LineColor)
-            Dim LinePen As Pen = New Pen(LineBrush)
-            LinePen.Width = LineWidth
-
-            Grf.DrawRectangle(LinePen, x1 * mm + X0, y1 * mm + Y0, Width * mm, Height * mm)
-        End Sub
-
-        Private Sub DrawLine(X0 As Single, Y0 As Single)
-            Dim LineBrush As Brush = New SolidBrush(LineColor)
-            Dim LinePen As Pen = New Pen(LineBrush)
-            LinePen.Width = LineWidth
-
-            Grf.DrawLine(LinePen, x1 * mm + X0, y1 * mm + Y0, (x1 + Width) * mm + X0, (y1 + Height) * mm + Y0)
-        End Sub
-
-        Private Sub DrawImage(X0 As Single, Y0 As Single)
-            Dim Img As Image = Me.Image
-            If Not IsNothing(Img) Then Grf.DrawImage(Img, x1 * mm + X0, y1 * mm + Y0, Width * mm, Height * mm)
-        End Sub
-
-        Private Sub DisposeGraphicsResources()
-            If Grf IsNot Nothing Then
-                Grf.Dispose()
-                Grf = Nothing
-            End If
-        End Sub
-
-        Private Sub DisposeDrawingResources()
-            ' Dispose pens, brushes, and other GDI+ objects if necessary
-            ' Example:
-            ' If MyPen IsNot Nothing Then
-            '     MyPen.Dispose()
-            '     MyPen = Nothing
-            ' End If
-        End Sub
-
-        Public Sub CleanUp()
-            DisposeGraphicsResources()
-            DisposeDrawingResources()
-        End Sub
-#End Region
-
-    End Class
-
-    Public Class DataFieldList
-        Inherits StringConverter
-
-        Public Overloads Overrides Function GetStandardValues(ByVal context As ITypeDescriptorContext) As TypeConverter.StandardValuesCollection
-            Dim MyList As New List(Of String)
-
-            'For Each T As String In Frm_Main.FieldList
-            '    MyList.Add(T)
-            'Next
-
-            Return New StandardValuesCollection(MyList)
-        End Function
-
-        Public Overloads Overrides Function GetStandardValuesSupported(ByVal context As ITypeDescriptorContext) As Boolean
-            Return True
-        End Function
-
-        Public Overloads Overrides Function GetStandardValuesExclusive(ByVal context As ITypeDescriptorContext) As Boolean
-            Return True
-        End Function
-    End Class
-
-    Public Class VeriFieldList
-        Inherits StringConverter
-
-        Public Overloads Overrides Function GetStandardValues(ByVal context As ITypeDescriptorContext) As TypeConverter.StandardValuesCollection
-            Dim MyList As New List(Of String)
-            Return New StandardValuesCollection(MyList)
-        End Function
-
-        Public Overloads Overrides Function GetStandardValuesSupported(ByVal context As ITypeDescriptorContext) As Boolean
-            Return True
-        End Function
-
-        Public Overloads Overrides Function GetStandardValuesExclusive(ByVal context As ITypeDescriptorContext) As Boolean
-            Return True
-        End Function
-
-    End Class
-
-
     'https://learn.microsoft.com/en-us/dotnet/api/system.drawing.printing.papersize.rawkind?view=net-8.0
-
 End Class
-

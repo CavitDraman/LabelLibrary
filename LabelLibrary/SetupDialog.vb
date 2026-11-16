@@ -2,7 +2,7 @@
 Imports System.Windows.Forms
 
 Public Class SetupDialog
-	Const mm As Single = 3.9380952380952379
+	' mm sabiti LabelProject.mm'den kullanılır (3.937 = 1/100 inch per mm)
 	Friend WithEvents PrintDoc As New Printing.PrintDocument
 	Public Property YazıcıAyar As Printing.PrinterSettings
 		Set(value As Printing.PrinterSettings)
@@ -39,12 +39,12 @@ Public Class SetupDialog
 			Else
 				RadioButtonDikey.Checked = True
 			End If
-			TextBoxSol.Text = PrintDoc.DefaultPageSettings.Margins.Left / mm
-			TextBoxSag.Text = PrintDoc.DefaultPageSettings.Margins.Right / mm
-			TextBoxUst.Text = PrintDoc.DefaultPageSettings.Margins.Top / mm
-			TextBoxAlt.Text = PrintDoc.DefaultPageSettings.Margins.Bottom / mm
-			TextBoxEn.Text = PrintDoc.DefaultPageSettings.PaperSize.Width / mm
-			TextBoxBoy.Text = PrintDoc.DefaultPageSettings.PaperSize.Height / mm
+			TextBoxSol.Text = CStr(PrintDoc.DefaultPageSettings.Margins.Left / LabelProject.mm)
+			TextBoxSag.Text = CStr(PrintDoc.DefaultPageSettings.Margins.Right / LabelProject.mm)
+			TextBoxUst.Text = CStr(PrintDoc.DefaultPageSettings.Margins.Top / LabelProject.mm)
+			TextBoxAlt.Text = CStr(PrintDoc.DefaultPageSettings.Margins.Bottom / LabelProject.mm)
+			TextBoxEn.Text = CStr(PrintDoc.DefaultPageSettings.PaperSize.Width / LabelProject.mm)
+			TextBoxBoy.Text = CStr(PrintDoc.DefaultPageSettings.PaperSize.Height / LabelProject.mm)
 			If PrintDoc.DefaultPageSettings.PaperSize.RawKind = 0 Then
 				CustomPaper.Checked = True
 			End If
@@ -53,7 +53,7 @@ Public Class SetupDialog
 		End Try
 	End Sub
 	Private Sub ComboBoxPrinter_SelectedIndexChanged(sender As Object, e As EventArgs) Handles ComboBoxPrinter.SelectedIndexChanged
-		PrintDoc.PrinterSettings.PrinterName = ComboBoxPrinter.SelectedItem
+		PrintDoc.PrinterSettings.PrinterName = CStr(ComboBoxPrinter.SelectedItem)
 		ComboBoxPaper.Items.Clear()
 		For Each Pr As Printing.PaperSize In PrintDoc.PrinterSettings.PaperSizes
 			ComboBoxPaper.Items.Add(Pr.PaperName)
@@ -61,10 +61,10 @@ Public Class SetupDialog
 	End Sub
 	Private Sub ComboBoxPaper_SelectedIndexChanged(sender As Object, e As EventArgs) Handles ComboBoxPaper.SelectedIndexChanged
 		For Each Paper As Printing.PaperSize In PrintDoc.PrinterSettings.PaperSizes
-			If Paper.PaperName = ComboBoxPaper.SelectedItem Then
+			If Paper.PaperName = CStr(ComboBoxPaper.SelectedItem) Then
 				PrintDoc.DefaultPageSettings.PaperSize = Paper
-				TextBoxEn.Text = Paper.Width / mm
-				TextBoxBoy.Text = Paper.Height / mm
+				TextBoxEn.Text = CStr(Paper.Width / LabelProject.mm)
+				TextBoxBoy.Text = CStr(Paper.Height / LabelProject.mm)
 				Exit For
 			End If
 		Next
@@ -78,15 +78,18 @@ Public Class SetupDialog
 		End If
 	End Sub
 	Private Sub Margins_TextChanged(sender As Object, e As EventArgs) Handles TextBoxSol.TextChanged, TextBoxSag.TextChanged, TextBoxUst.TextChanged, TextBoxAlt.TextChanged
-		Try
-			With PrintDoc.DefaultPageSettings.Margins
-				.Left = CInt(TextBoxSol.Text) * mm
-				.Right = CInt(TextBoxSag.Text) * mm
-				.Top = CInt(TextBoxUst.Text) * mm
-				.Bottom = CInt(TextBoxAlt.Text) * mm
-			End With
-		Catch ex As Exception
-		End Try
+		Dim sol, sag, ust, alt As Single
+		If Not Single.TryParse(TextBoxSol.Text, sol) Then Exit Sub
+		If Not Single.TryParse(TextBoxSag.Text, sag) Then Exit Sub
+		If Not Single.TryParse(TextBoxUst.Text, ust) Then Exit Sub
+		If Not Single.TryParse(TextBoxAlt.Text, alt) Then Exit Sub
+
+		With PrintDoc.DefaultPageSettings.Margins
+			.Left = CInt(sol * LabelProject.mm)
+			.Right = CInt(sag * LabelProject.mm)
+			.Top = CInt(ust * LabelProject.mm)
+			.Bottom = CInt(alt * LabelProject.mm)
+		End With
 	End Sub
 	Private Sub CustomPaper_CheckedChanged(sender As Object, e As EventArgs) Handles CustomPaper.CheckedChanged
 		If CustomPaper.Checked Then
@@ -106,15 +109,16 @@ Public Class SetupDialog
 
 	Private Sub TextBoxEnBoy_TextChanged(sender As Object, e As EventArgs) Handles TextBoxEn.TextChanged, TextBoxBoy.TextChanged
 		If CustomPaper.Checked Then
-			Try
-				With PrintDoc.DefaultPageSettings.PaperSize
-					.PaperName = "Custom"
-					.RawKind = 0
-					.Width = CInt(TextBoxEn.Text) * mm
-					.Height = CInt(TextBoxBoy.Text) * mm
-				End With
-			Catch ex As Exception
-			End Try
+			Dim en, boy As Single
+			If Not Single.TryParse(TextBoxEn.Text, en) Then Exit Sub
+			If Not Single.TryParse(TextBoxBoy.Text, boy) Then Exit Sub
+
+			With PrintDoc.DefaultPageSettings.PaperSize
+				.PaperName = "Custom"
+				.RawKind = 0
+				.Width = CInt(en * LabelProject.mm)
+				.Height = CInt(boy * LabelProject.mm)
+			End With
 		End If
 	End Sub
 	Private Sub OK_Button_Click(sender As Object, e As EventArgs) Handles OK_Button.Click
@@ -130,10 +134,9 @@ Public Class SetupDialog
 	End Sub
 
 	Private Sub PrintPage(sender As Object, e As Printing.PrintPageEventArgs) Handles PrintDoc.PrintPage
-		Dim MarginPen As New Pen(Brushes.Blue) With {.DashStyle = Drawing2D.DashStyle.Dash}
-		With e.Graphics
-			.DrawRectangle(MarginPen, e.MarginBounds)
-		End With
+		Using MarginPen As New Pen(Color.Blue) With {.DashStyle = Drawing2D.DashStyle.Dash}
+			e.Graphics.DrawRectangle(MarginPen, e.MarginBounds)
+		End Using
 	End Sub
 
 

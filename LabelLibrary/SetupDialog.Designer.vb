@@ -22,7 +22,6 @@ Partial Class SetupDialog
     'Kod düzenleyicisini kullanarak değiştirmeyin.
     <System.Diagnostics.DebuggerStepThrough()> _
     Private Sub InitializeComponent()
-        Dim resources As System.ComponentModel.ComponentResourceManager = New System.ComponentModel.ComponentResourceManager(GetType(SetupDialog))
         Me.PrintPreviewDialog1 = New System.Windows.Forms.PrintPreviewDialog()
         Me.OK_Button = New System.Windows.Forms.Button()
         Me.Cancel_Button = New System.Windows.Forms.Button()
@@ -62,7 +61,6 @@ Partial Class SetupDialog
         Me.PrintPreviewDialog1.AutoScrollMinSize = New System.Drawing.Size(0, 0)
         Me.PrintPreviewDialog1.ClientSize = New System.Drawing.Size(400, 300)
         Me.PrintPreviewDialog1.Enabled = True
-        Me.PrintPreviewDialog1.Icon = CType(resources.GetObject("PrintPreviewDialog1.Icon"), System.Drawing.Icon)
         Me.PrintPreviewDialog1.Name = "PrintPreviewDialog1"
         Me.PrintPreviewDialog1.Text = "Baskı önizleme"
         Me.PrintPreviewDialog1.Visible = False

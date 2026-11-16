@@ -1,0 +1,39 @@
+name: build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    # net48 ve System.Drawing (GDI+) Windows gerektirir.
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      # Yalnızca kütüphane ve testler derlenir; demo projeleri eski biçimli (SDK-style olmayan) projelerdir.
+      - name: Derle
+        run: dotnet build LabelLibrary.Tests/LabelLibrary.Tests.vbproj -c Release
+
+      - name: Test
+        run: dotnet test LabelLibrary.Tests/LabelLibrary.Tests.vbproj -c Release --no-build --logger "trx;LogFileName=test.trx"
+
+      - name: Test sonuçları
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-sonuclari
+          path: "**/test.trx"
+
+      - name: Paket
+        run: dotnet pack LabelLibrary/LabelLibrary.vbproj -c Release -o paket
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nuget
+          path: paket/*.nupkg

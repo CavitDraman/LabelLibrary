@@ -38,35 +38,38 @@ Partial Class Form1
         'ListBox1
         '
         Me.ListBox1.FormattingEnabled = True
-        Me.ListBox1.ItemHeight = 16
-        Me.ListBox1.Location = New System.Drawing.Point(12, 60)
+        Me.ListBox1.Location = New System.Drawing.Point(9, 49)
+        Me.ListBox1.Margin = New System.Windows.Forms.Padding(2, 2, 2, 2)
         Me.ListBox1.Name = "ListBox1"
-        Me.ListBox1.Size = New System.Drawing.Size(275, 260)
+        Me.ListBox1.Size = New System.Drawing.Size(207, 212)
         Me.ListBox1.TabIndex = 1
         '
         'PropertyGrid1
         '
         Me.PropertyGrid1.Anchor = CType(((System.Windows.Forms.AnchorStyles.Top Or System.Windows.Forms.AnchorStyles.Bottom) _
             Or System.Windows.Forms.AnchorStyles.Left), System.Windows.Forms.AnchorStyles)
-        Me.PropertyGrid1.Location = New System.Drawing.Point(12, 326)
+        Me.PropertyGrid1.Location = New System.Drawing.Point(9, 265)
+        Me.PropertyGrid1.Margin = New System.Windows.Forms.Padding(2, 2, 2, 2)
         Me.PropertyGrid1.Name = "PropertyGrid1"
-        Me.PropertyGrid1.Size = New System.Drawing.Size(275, 174)
+        Me.PropertyGrid1.Size = New System.Drawing.Size(206, 231)
         Me.PropertyGrid1.TabIndex = 2
         '
         'Button2
         '
-        Me.Button2.Location = New System.Drawing.Point(12, 33)
+        Me.Button2.Location = New System.Drawing.Point(9, 27)
+        Me.Button2.Margin = New System.Windows.Forms.Padding(2, 2, 2, 2)
         Me.Button2.Name = "Button2"
-        Me.Button2.Size = New System.Drawing.Size(144, 23)
+        Me.Button2.Size = New System.Drawing.Size(108, 19)
         Me.Button2.TabIndex = 3
         Me.Button2.Text = "Etiket Özellikleri"
         Me.Button2.UseVisualStyleBackColor = True
         '
         'Button3
         '
-        Me.Button3.Location = New System.Drawing.Point(163, 33)
+        Me.Button3.Location = New System.Drawing.Point(122, 27)
+        Me.Button3.Margin = New System.Windows.Forms.Padding(2, 2, 2, 2)
         Me.Button3.Name = "Button3"
-        Me.Button3.Size = New System.Drawing.Size(124, 23)
+        Me.Button3.Size = New System.Drawing.Size(93, 19)
         Me.Button3.TabIndex = 4
         Me.Button3.Text = "Sayfa Ayarları"
         Me.Button3.UseVisualStyleBackColor = True
@@ -76,16 +79,18 @@ Partial Class Form1
         Me.PrintPreviewControl1.Anchor = CType((((System.Windows.Forms.AnchorStyles.Top Or System.Windows.Forms.AnchorStyles.Bottom) _
             Or System.Windows.Forms.AnchorStyles.Left) _
             Or System.Windows.Forms.AnchorStyles.Right), System.Windows.Forms.AnchorStyles)
-        Me.PrintPreviewControl1.Location = New System.Drawing.Point(293, 60)
+        Me.PrintPreviewControl1.Location = New System.Drawing.Point(220, 49)
+        Me.PrintPreviewControl1.Margin = New System.Windows.Forms.Padding(2, 2, 2, 2)
         Me.PrintPreviewControl1.Name = "PrintPreviewControl1"
-        Me.PrintPreviewControl1.Size = New System.Drawing.Size(776, 440)
+        Me.PrintPreviewControl1.Size = New System.Drawing.Size(766, 448)
         Me.PrintPreviewControl1.TabIndex = 5
         '
         'Button1
         '
-        Me.Button1.Location = New System.Drawing.Point(293, 34)
+        Me.Button1.Location = New System.Drawing.Point(220, 28)
+        Me.Button1.Margin = New System.Windows.Forms.Padding(2, 2, 2, 2)
         Me.Button1.Name = "Button1"
-        Me.Button1.Size = New System.Drawing.Size(75, 23)
+        Me.Button1.Size = New System.Drawing.Size(56, 19)
         Me.Button1.TabIndex = 6
         Me.Button1.Text = "Yazdır"
         Me.Button1.UseVisualStyleBackColor = True
@@ -96,7 +101,8 @@ Partial Class Form1
         Me.MenuStrip1.Items.AddRange(New System.Windows.Forms.ToolStripItem() {Me.DosyaToolStripMenuItem})
         Me.MenuStrip1.Location = New System.Drawing.Point(0, 0)
         Me.MenuStrip1.Name = "MenuStrip1"
-        Me.MenuStrip1.Size = New System.Drawing.Size(1081, 28)
+        Me.MenuStrip1.Padding = New System.Windows.Forms.Padding(4, 2, 0, 2)
+        Me.MenuStrip1.Size = New System.Drawing.Size(995, 24)
         Me.MenuStrip1.TabIndex = 7
         Me.MenuStrip1.Text = "MenuStrip1"
         '
@@ -104,26 +110,26 @@ Partial Class Form1
         '
         Me.DosyaToolStripMenuItem.DropDownItems.AddRange(New System.Windows.Forms.ToolStripItem() {Me.TümÖğeleriSilToolStripMenuItem, Me.ÖğeEkleToolStripMenuItem})
         Me.DosyaToolStripMenuItem.Name = "DosyaToolStripMenuItem"
-        Me.DosyaToolStripMenuItem.Size = New System.Drawing.Size(64, 24)
+        Me.DosyaToolStripMenuItem.Size = New System.Drawing.Size(51, 20)
         Me.DosyaToolStripMenuItem.Text = "Dosya"
         '
         'TümÖğeleriSilToolStripMenuItem
         '
         Me.TümÖğeleriSilToolStripMenuItem.Name = "TümÖğeleriSilToolStripMenuItem"
-        Me.TümÖğeleriSilToolStripMenuItem.Size = New System.Drawing.Size(217, 26)
+        Me.TümÖğeleriSilToolStripMenuItem.Size = New System.Drawing.Size(155, 22)
         Me.TümÖğeleriSilToolStripMenuItem.Text = "Tüm Öğeleri Sil"
         '
         'ÖğeEkleToolStripMenuItem
         '
         Me.ÖğeEkleToolStripMenuItem.Name = "ÖğeEkleToolStripMenuItem"
-        Me.ÖğeEkleToolStripMenuItem.Size = New System.Drawing.Size(217, 26)
+        Me.ÖğeEkleToolStripMenuItem.Size = New System.Drawing.Size(155, 22)
         Me.ÖğeEkleToolStripMenuItem.Text = "Öğe Ekle"
         '
         'Form1
         '
-        Me.AutoScaleDimensions = New System.Drawing.SizeF(8.0!, 16.0!)
+        Me.AutoScaleDimensions = New System.Drawing.SizeF(6.0!, 13.0!)
         Me.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font
-        Me.ClientSize = New System.Drawing.Size(1081, 512)
+        Me.ClientSize = New System.Drawing.Size(995, 506)
         Me.Controls.Add(Me.Button1)
         Me.Controls.Add(Me.PrintPreviewControl1)
         Me.Controls.Add(Me.Button3)
@@ -132,7 +138,6 @@ Partial Class Form1
         Me.Controls.Add(Me.ListBox1)
         Me.Controls.Add(Me.MenuStrip1)
         Me.MainMenuStrip = Me.MenuStrip1
-        Me.Margin = New System.Windows.Forms.Padding(4)
         Me.Name = "Form1"
         Me.Text = "Label Tester"
         Me.MenuStrip1.ResumeLayout(False)

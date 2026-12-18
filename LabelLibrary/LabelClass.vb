@@ -120,6 +120,13 @@ Partial Public Class LabelProject
         ''' <summary>VeriYukle ile çalıştırılan sorgu.</summary>
         Public Property SQLString As String
 
+        ''' <summary>Arama (kayıt bulma) sorgusunun veri kaynağı adı. Boşsa uygulamanın varsayılan araması (iş emri) kullanılır.</summary>
+        Public Property AramaDSN As String = ""
+        ''' <summary>Arama sorgusu; parametreleri @GirdiAdı biçimindedir ve AramaGirdileri'nden beslenir.</summary>
+        Public Property AramaSQL As String = ""
+        ''' <summary>Şablonun kullanıcıdan isteyeceği arama girdileri (ör. İş Emri No, Lot No).</summary>
+        Public ReadOnly Property AramaGirdileri As New List(Of AramaGirdisi)
+
         ''' <summary>PropertyGrid'de DataField listesine eklenecek alan adları (veri tablosu henüz yokken).</summary>
         Public Property AlanListesi As New List(Of String)
 
@@ -675,6 +682,17 @@ Partial Public Class LabelProject
             LogError(message, ex)
             _notifier.Notify(message, "Error", MessageBoxIcon.Error)
         End Sub
+
+        ''' <summary>Şablon aramasında kullanıcıdan istenen tek bir değer.</summary>
+        Public Class AramaGirdisi
+            ''' <summary>SQL parametre adı (@ işareti olmadan), örn. "LotNo".</summary>
+            Public Property Ad As String = ""
+            ''' <summary>Ekranda gösterilen başlık.</summary>
+            Public Property Etiket As String = ""
+            ''' <summary>Metin | Sayi | Tarih</summary>
+            Public Property Tip As String = "Metin"
+            Public Property Zorunlu As Boolean = True
+        End Class
 
         Public Class ParameterTableClass
             Inherits DataTable

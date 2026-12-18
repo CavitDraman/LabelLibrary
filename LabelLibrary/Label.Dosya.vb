@@ -118,6 +118,21 @@ Partial Public Class LabelProject
                 Next
                 .WriteEndElement()  'Parametre
 
+                If AramaGirdileri.Count > 0 OrElse Not String.IsNullOrWhiteSpace(AramaSQL) Then
+                    .WriteStartElement("Arama")
+                    .WriteAttributeString("DSN", If(AramaDSN, ""))
+                    .WriteAttributeString("SQL", If(AramaSQL, ""))
+                    For Each G As AramaGirdisi In AramaGirdileri
+                        .WriteStartElement("Girdi")
+                        .WriteAttributeString("Ad", G.Ad)
+                        .WriteAttributeString("Etiket", G.Etiket)
+                        .WriteAttributeString("Tip", G.Tip)
+                        .WriteAttributeString("Zorunlu", G.Zorunlu.ToString)
+                        .WriteEndElement()  'Girdi
+                    Next
+                    .WriteEndElement()  'Arama
+                End If
+
                 .WriteStartElement("EtiketYerleşim")
                 .WriteAttributeString("ÇokluEtiket", CokluEtiket.ToString)
                 .WriteAttributeString("SatırSayısı", CStr(EtiketSatırSayısı))
@@ -261,6 +276,9 @@ Partial Public Class LabelProject
 
             ' Önceki şablondan kalan durum yenisine karışmasın: dosyada bulunmayan ayarlar varsayılana döner.
             ParameterTable.Rows.Clear()
+            AramaDSN = ""
+            AramaSQL = ""
+            AramaGirdileri.Clear()
             mOkunanSurum = 1
             CokluEtiket = False
             EtiketSatırSayısı = 1
@@ -313,6 +331,23 @@ Partial Public Class LabelProject
                                                 SQLString = XR.Value
                                         End Select
                                     End While
+                                End If
+
+                            Case "Arama"
+                                AramaDSN = If(XR.GetAttribute("DSN"), "")
+                                AramaSQL = If(XR.GetAttribute("SQL"), "")
+
+                            Case "Girdi"
+                                Dim G As New AramaGirdisi With {
+                                    .Ad = If(XR.GetAttribute("Ad"), ""),
+                                    .Etiket = If(XR.GetAttribute("Etiket"), ""),
+                                    .Tip = If(XR.GetAttribute("Tip"), "Metin")
+                                }
+                                Dim Z As Boolean = True
+                                If Boolean.TryParse(XR.GetAttribute("Zorunlu"), Z) Then G.Zorunlu = Z
+                                If G.Ad <> "" Then
+                                    If G.Etiket = "" Then G.Etiket = G.Ad
+                                    AramaGirdileri.Add(G)
                                 End If
 
                             Case "ParametreItem"
